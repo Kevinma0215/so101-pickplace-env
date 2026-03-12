@@ -17,9 +17,9 @@ JOINT_LIMITS_HIGH = np.array([hi for lo, hi in JOINT_LIMITS], dtype=np.float32)
 
 HOME_QPOS = np.array([0.0, -1.57, 1.57, 1.57, -1.57, 0.0], dtype=np.float64)
 
-CUBE_NOMINAL_POS = np.array([0.18, 0.05, 0.06])
+CUBE_NOMINAL_POS = np.array([0.18, 0.05, 0.02])
 
-BIN_CENTER       = np.array([0.28, -0.08, 0.05])
+BIN_CENTER       = np.array([0.28, -0.08, 0.02])
 BIN_XY_THRESHOLD = 0.04  # m
 BIN_Z_THRESHOLD  = 0.10  # m
 
