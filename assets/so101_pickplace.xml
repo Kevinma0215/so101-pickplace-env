@@ -1,0 +1,83 @@
+<mujoco model="so101_pickplace">
+    <compiler meshdir="/home/kevin/projects/SO-ARM100/Simulation/SO101/assets" angle="radian" autolimits="true"/>
+    <include file="/home/kevin/projects/SO-ARM100/Simulation/SO101/so101_new_calib.xml"/>
+
+    <visual>
+        <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+        <rgba haze="0.15 0.25 0.35 1"/>
+        <global azimuth="120" elevation="-20"/>
+    </visual>
+
+    <worldbody>
+        <!-- Lighting -->
+        <light pos="0.5 0 1.5" dir="-0.5 0 -1" diffuse="0.8 0.8 0.8" specular="0.2 0.2 0.2"/>
+        <light pos="-0.2 0.3 1.0" dir="0.2 -0.3 -1" diffuse="0.4 0.4 0.4"/>
+
+        <!-- Floor -->
+        <geom name="floor" type="plane" size="1 1 0.1" rgba="0.5 0.5 0.5 1"
+              contype="1" conaffinity="1"/>
+
+        <!-- Table: top surface at z=0.04 -->
+        <geom name="table" type="box" size="0.15 0.15 0.02" pos="0.2 0 0.02"
+              rgba="0.85 0.78 0.65 1" contype="1" conaffinity="1"/>
+
+        <!-- Red cube with free joint -->
+        <body name="cube" pos="0.18 0.05 0.06">
+            <freejoint name="cube_joint"/>
+            <geom type="box" size="0.02 0.02 0.02" rgba="0.9 0.1 0.1 1"
+                  condim="4" friction="1 0.005 0.0001"
+                  contype="1" conaffinity="1" mass="0.05"/>
+        </body>
+
+        <!-- Bin: static body, walls + floor in local frame -->
+        <body name="bin" pos="0.28 -0.08 0.04">
+            <!-- floor of bin -->
+            <geom name="bin_floor" type="box" size="0.04 0.04 0.005"
+                  pos="0 0 -0.005" rgba="0.2 0.3 0.8 1"
+                  contype="1" conaffinity="1"/>
+            <!-- +y wall -->
+            <geom name="bin_wall1" type="box" size="0.04 0.005 0.025"
+                  pos="0 0.04 0.025" rgba="0.2 0.3 0.8 1"
+                  contype="1" conaffinity="1"/>
+            <!-- -y wall -->
+            <geom name="bin_wall2" type="box" size="0.04 0.005 0.025"
+                  pos="0 -0.04 0.025" rgba="0.2 0.3 0.8 1"
+                  contype="1" conaffinity="1"/>
+            <!-- +x wall -->
+            <geom name="bin_wall3" type="box" size="0.005 0.04 0.025"
+                  pos="0.04 0 0.025" rgba="0.2 0.3 0.8 1"
+                  contype="1" conaffinity="1"/>
+            <!-- -x wall -->
+            <geom name="bin_wall4" type="box" size="0.005 0.04 0.025"
+                  pos="-0.04 0 0.025" rgba="0.2 0.3 0.8 1"
+                  contype="1" conaffinity="1"/>
+        </body>
+
+        <!--
+            top_cam: overhead looking straight down at the table.
+            pos=(0.2, 0, 0.65) — above the table center.
+            xyaxes: camera-x = world-x (right), camera-y = world-y (forward in image).
+            camera-z = camera-x × camera-y = (1,0,0)×(0,1,0) = (0,0,1), so camera looks in -z = down. ✓
+        -->
+        <camera name="top_cam" pos="0.2 0 0.65" xyaxes="1 0 0 0 1 0"/>
+
+        <!--
+            front_cam: to the front-left of the robot looking toward the table.
+            pos=(-0.3, 0, 0.4).
+            target ≈ (0.2, 0, 0.1): view direction ≈ (0.857, 0, -0.514).
+            camera-x = (0,-1,0), camera-y = (0.514, 0, 0.857).
+            camera-z = camera-x × camera-y = (-0.857, 0, 0.514), looks in -z = (0.857, 0, -0.514). ✓
+        -->
+        <camera name="front_cam" pos="-0.3 0 0.4" xyaxes="0 -1 0 0.514 0 0.857"/>
+    </worldbody>
+
+    <keyframe>
+        <!--
+            6 robot joints: shoulder_pan shoulder_lift elbow_flex wrist_flex wrist_roll gripper
+            7 cube freejoint: x y z  qw qx qy qz
+        -->
+        <key name="home"
+             qpos="0 -1.57 1.57 1.57 -1.57 0  0.18 0.05 0.06 1 0 0 0"
+             ctrl="0 -1.57 1.57 1.57 -1.57 0"/>
+    </keyframe>
+</mujoco>
