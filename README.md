@@ -1,190 +1,165 @@
-# SO101 Pick-and-Place Gymnasium Environment
+# VLA Experiment: Hierarchical vs Monolithic Policies Under Spatial Distribution Shift
 
-A MuJoCo-based Gymnasium environment for training and evaluating visuomotor policies on the SO101 robot arm performing a pick-and-place task (cube → bin). Observation keys follow the [LeRobot](https://github.com/huggingface/lerobot) dataset convention.
+## Project Goal
+
+Compare two visuomotor policy architectures on the SO101 pick-and-place task under increasing levels of spatial perturbation:
+
+| Architecture | Description |
+|---|---|
+| **Hierarchical (Gemini VLA)** | Gemini as high-level task planner emitting subgoal descriptions; a fine-tuned SmolVLA as the low-level motor controller |
+| **Monolithic (SmolVLA)** | End-to-end SmolVLA fine-tuned directly on (image, state) → action demonstrations |
+
+The core hypothesis: hierarchical decomposition improves robustness to distribution shift (cube position, robot yaw randomization) that a monolithic policy struggles to handle.
 
 ---
 
-## Project Layout
+## Current Status
+
+| Phase | Status | Description |
+|---|---|---|
+| **Phase 1 — Environment** | Complete | SO101 MuJoCo Gymnasium env, 4 perturbation levels, dual cameras, LeRobot obs keys |
+| **Phase 2 — Demo Collection** | In progress | Scripted IK policy for pick-and-place; saving `.npz` episodes in LeRobot format |
+| **Phase 3 — Baseline Training** | Not started | Fine-tune SmolVLA on level-0 demos, evaluate on levels 1–3 |
+| **Phase 4 — Hierarchical Policy** | Not started | Gemini planner + SmolVLA low-level controller; compare degradation curves |
+
+---
+
+## Project Structure
 
 ```
 vla_experiment/
 ├── assets/
-│   └── so101_pickplace.xml   # MJCF scene (table, cube, bin, cameras)
+│   └── so101_pickplace.xml    # MJCF scene: table, cube, bin, 2 cameras
 ├── envs/
-│   ├── __init__.py            # Gymnasium registration
-│   └── so101_pickplace_env.py # Environment implementation
-└── test_env.py                # Smoke test / quick visual check
+│   ├── __init__.py            # Registers SO101PickPlace-v0 with gymnasium
+│   └── so101_pickplace_env.py # Env implementation (obs, reward, perturbation)
+├── collect_demos.py           # Scripted IK demo collector → .npz LeRobot format
+├── test_env.py                # Smoke test, saves test_level_{0-3}.png
+├── test_level_{0,1,2,3}.png   # Top-cam renders from each perturbation level
+├── test_front_cam.png         # Front camera render
+└── demos/                     # Output directory for collected episodes
 ```
 
-**External dependency (not in this repo):**
+**External dependency** (not in repo):
 ```
 /home/kevin/projects/SO-ARM100/Simulation/SO101/
-├── so101_new_calib.xml        # Robot MJCF (included at load time)
-└── assets/                   # Mesh files (.stl)
+├── so101_new_calib.xml        # SO101 robot MJCF (patched at load time for meshdir)
+└── assets/                   # .stl mesh files
 ```
 
 ---
 
-## Requirements
+## Environment
 
-| Package | Tested version |
-|---------|---------------|
-| `mujoco` | 3.3.1 |
-| `gymnasium` | 1.2.x |
-| `numpy` | any recent |
-| `Pillow` | any (test script only) |
+### Robot
 
-**Recommended conda env:** `vla_sim`
+- **SO101** 6-DOF arm (SO-ARM100 open-source design)
+- Joints: `[0]` shoulder_pan · `[1]` shoulder_lift · `[2]` elbow_flex · `[3]` wrist_flex · `[4]` wrist_roll · `[5]` gripper
+- Gripper: single moving jaw (`moving_jaw_so101_v1`), open = −0.10 rad, close = 1.20 rad
+- Home qpos: `[0, −1.57, 1.57, 1.57, −1.57, 0.0]`
+- Actuators: position-controlled, kp ≈ 998, kv ≈ 2.7, torque-limited to ±3.35 Nm
 
-```bash
-conda activate vla_sim
-```
+### Scene
 
-**Headless rendering** is handled automatically via `MUJOCO_GL=osmesa` (set at module import). No display or virtual framebuffer required.
+- **Table**: top surface at z = 0.04 m
+- **Cube**: 4 cm red box, nominal pos `[0.18, 0.05, 0.06]`, free joint
+- **Bin**: blue box at `[0.28, −0.08, 0.04]`, inner walls ±0.04 m
+- **Cameras**: `top_cam` (overhead, 480×640), `front_cam` (side angle, 480×640)
+
+### Observation Space
+
+| Key | Shape | dtype |
+|---|---|---|
+| `observation.images.top` | `(480, 640, 3)` | uint8 |
+| `observation.images.front` | `(480, 640, 3)` | uint8 |
+| `observation.state` | `(6,)` | float32 — joint positions |
+
+### Action Space
+
+`Box(−1, 1, shape=(6,))` — normalized joint position targets, unnormalized internally to physical ranges.
+
+### Perturbation Levels
+
+| Level | `cube_pos_range` | `robot_yaw_range` | Use |
+|---|---|---|---|
+| 0 | 0.00 m | 0.00 rad | Training distribution |
+| 1 | 0.05 m | 0.00 rad | Mild cube shift |
+| 2 | 0.10 m | 0.26 rad | Medium shift + yaw |
+| 3 | 0.15 m | 0.52 rad | Full eval distribution |
+
+### Reward & Termination
+
+- **Reward**: `−‖cube_xyz − bin_center‖` + 10.0 on success
+- **Success**: cube XY within 0.045 m of bin center AND cube Z < 0.12 m
+- **Truncated** at 200 steps
 
 ---
 
-## Quick Start
-
-### Run the smoke test
+## How to Run
 
 ```bash
+conda activate vla_lerobot
 cd ~/projects/vla_experiment
-conda activate vla_sim
+
+# Smoke test (saves test_level_*.png)
 python test_env.py
+
+# Collect demonstrations (100 episodes)
+python collect_demos.py --n-episodes 100
+
+# Quick smoke test (2 episodes, no image saving)
+python collect_demos.py --n-episodes 2 --smoke-test
 ```
 
-Outputs `test_level_{0,1,2,3}.png` — top-camera frames from each perturbation level.
+Always use `python` from the `vla_lerobot` conda env — it has mujoco, gymnasium, scipy, imageio.
 
-### Use the environment directly
+---
 
-```python
-import sys
-sys.path.insert(0, "/home/kevin/projects/vla_experiment")
+## Demo Dataset Format
 
-import envs  # registers SO101PickPlace-v0
-import gymnasium
+Episodes saved as `.npz` files under `demos/`:
 
-env = gymnasium.make("SO101PickPlace-v0")
-obs, info = env.reset(seed=0)
-for _ in range(200):
-    action = env.action_space.sample()
-    obs, reward, terminated, truncated, info = env.step(action)
-    if terminated or truncated:
-        break
-env.close()
 ```
-
-### Use with perturbation levels
-
-```python
-from envs.so101_pickplace_env import SO101PickPlaceEnv, PERTURBATION_LEVELS
-
-level = 2  # 0–3
-env = SO101PickPlaceEnv(**PERTURBATION_LEVELS[level])
-```
-
----
-
-## Observation & Action Spaces
-
-### Observations (`dict`)
-
-| Key | Shape | dtype | Description |
-|-----|-------|-------|-------------|
-| `observation.images.top` | `(480, 640, 3)` | `uint8` | Top-down camera |
-| `observation.images.front` | `(480, 640, 3)` | `uint8` | Front-angle camera |
-| `observation.state` | `(6,)` | `float32` | Joint positions (rad) |
-
-Keys use dot notation — the format LeRobot `push_dataset_to_hub` and `train` expect directly.
-
-### Actions
-
-`Box(-1, 1, shape=(6,))` — normalized joint position targets.
-
-Internally unnormalized to physical joint limits:
-
-| Index | Joint | Range (rad) |
-|-------|-------|-------------|
-| 0 | shoulder_pan (waist) | −1.92 … 1.92 |
-| 1 | shoulder_lift | −3.32 … 0.174 |
-| 2 | elbow_flex | −0.174 … 3.14 |
-| 3 | wrist_flex | −1.66 … 1.66 |
-| 4 | wrist_roll | −2.79 … 2.79 |
-| 5 | gripper | −0.174 … 1.75 |
-
----
-
-## Reward & Termination
-
-| Signal | Value |
-|--------|-------|
-| **Reward** | `−‖cube_xyz − bin_center‖` (shaped) |
-| **Success bonus** | `+10.0` (added once, same step as termination) |
-| **`terminated=True`** | Cube XY within 0.06 m of bin center **and** cube Z < 0.08 m |
-| **`truncated=True`** | Step count ≥ `max_episode_steps` (default 200) |
-
-Bin center: `(−0.2, 0.7, 0.03)` m in world frame.
-
----
-
-## Perturbation Levels
-
-| Level | `cube_pos_range` | `robot_yaw_range` | Description |
-|-------|-----------------|-------------------|-------------|
-| 0 | 0.00 m | 0.00 rad | Fixed scene — good for initial BC training |
-| 1 | 0.05 m | 0.00 rad | Small cube randomization |
-| 2 | 0.10 m | 0.26 rad (~15°) | Medium cube + robot yaw |
-| 3 | 0.15 m | 0.52 rad (~30°) | Full randomization for robustness eval |
-
-`cube_pos_range` is a uniform-disk radius around the nominal cube position `(−0.23, 0.4)`.
-`robot_yaw_range` perturbs `shoulder_pan` (joint 0) uniformly in `[−range, +range]`.
-
----
-
-## Scene Description
-
-The MJCF scene ([assets/so101_pickplace.xml](assets/so101_pickplace.xml)) augments the base SO101 model with:
-
-- **Table** — `0.6 × 0.8 × 0.05 m` box, top surface at `z = 0.05 m`
-- **Cube** — `4 cm` red box with a free joint; nominal start at `(−0.23, 0.40, 0.07)`
-- **Bin** — blue 5-piece box at `(−0.20, 0.70)`; inner opening `≈ 0.12 × 0.12 m`
-- **`top_cam`** — overhead at `(0, 0.4, 0.8)`, looking down
-- **`front_cam`** — side view at `(0.5, 0.4, 0.3)`, angled toward scene
-- **Home keyframe** — `qpos = [0, −1.57, 1.57, 1.57, −1.57, 0]` for the 6 robot joints
-
-### MuJoCo mesh path note
-
-MuJoCo resolves `meshdir` relative to the top-level XML file. Because the SO101 MJCF is loaded via `<include>`, `_load_model()` patches the included file's `meshdir` to an absolute path at runtime before handing off to `MjModel.from_xml_path()`. This is transparent to callers and leaves no permanent files on disk.
-
----
-
-## Environment Constructor Parameters
-
-```python
-SO101PickPlaceEnv(
-    obs_type        = "pixels_agent_pos",  # informational tag, not used to filter obs
-    render_mode     = "rgb_array",
-    image_width     = 640,
-    image_height    = 480,
-    cube_pos_range  = 0.0,   # meters, disk radius around nominal cube position
-    robot_yaw_range = 0.0,   # radians, ±uniform perturbation on shoulder_pan
-    max_episode_steps = 200,
-)
+demos/
+├── episode_000000.npz    # arrays: states (T,6), actions (T,6),
+│                         #   images_top (T,480,640,3), images_front (T,480,640,3),
+│                         #   cube_start (3,), success (bool), perturbation_level (int)
+├── episode_000001.npz
+├── ...
+├── manifest.json         # [{episode_index, success, cube_start, n_frames}, ...]
+├── data/
+│   └── episode_000000/
+│       ├── frame_000000.jpg   # top-cam JPEG q=95
+│       └── ...
+└── meta/
+    ├── episodes.jsonl
+    └── stats.json
 ```
 
 ---
 
-## LeRobot Integration
+## Hardware & Rendering Notes
 
-Observation keys are already in the format LeRobot expects for recording and training:
+- **GPU**: GTX 1650 (4 GB VRAM) — sufficient for MuJoCo + inference, not for large training runs
+- **No Isaac Sim**: pure MuJoCo + Gymnasium stack
+- **Headless rendering**: `MUJOCO_GL=osmesa` set at top of env module — no display required
+- **Training**: planned on RunPod (A100 or equivalent) via SSH
 
-```python
-# Record a dataset episode
-obs, _ = env.reset()
-# obs["observation.images.top"]   → top camera frame
-# obs["observation.images.front"] → front camera frame
-# obs["observation.state"]        → 6-DOF joint positions
-```
+---
 
-When pushing to a LeRobot dataset, set `image_keys=["observation.images.top", "observation.images.front"]` and `state_keys=["observation.state"]`.
+## Known Issues / Open Problems
+
+**Arm-table collision in IK policy**: The SO101's mesh collision geometry causes arm links to penetrate the table surface when the moving jaw body is targeted below z ≈ 0.125 m. The cube center is at z = 0.060 m (only 20 mm above the table top at z = 0.04 m). The IK solver finds kinematically valid solutions but those configurations put wrist/gripper mesh geoms through the table. Minimum safe jaw-body height is z ≈ 0.125 m, at which the jaw mesh tip is at z ≈ 0.060 m. Grasping strategy is still being worked out.
+
+**Underdamped actuators**: kv ≈ 2.7 with kp ≈ 998 and ±3.35 Nm torque limits means joint errors of ~0.5 rad persist for 2000+ steps. Kinematic arm control (direct qpos assignment) is used instead of ctrl-based interpolation for demo collection.
+
+---
+
+## Next Steps
+
+1. **Resolve grasp strategy** for the table-collision constraint (modify scene or find valid approach trajectory)
+2. **Collect 100 level-0 demos** once policy reliably succeeds
+3. **Fine-tune SmolVLA** on collected demos (RunPod A100)
+4. **Evaluate** across levels 0–3 to quantify distribution shift degradation
+5. **Implement hierarchical baseline**: Gemini planner + fine-tuned SmolVLA controller
+6. **Compare degradation curves** between monolithic and hierarchical policies
