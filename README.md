@@ -1,15 +1,14 @@
-# VLA Experiment: Hierarchical vs Monolithic Policies Under Spatial Distribution Shift
+# VLA Experiment: SmolVLA Policy Robustness Under Spatial Distribution Shift
 
 ## Project Goal
 
-Compare two visuomotor policy architectures on the SO101 pick-and-place task under increasing levels of spatial perturbation:
+Evaluate a fine-tuned SmolVLA visuomotor policy on the SO101 pick-and-place task under increasing levels of spatial perturbation:
 
 | Architecture | Description |
 |---|---|
-| **Hierarchical (Gemini VLA)** | Gemini as high-level task planner emitting subgoal descriptions; a fine-tuned SmolVLA as the low-level motor controller |
 | **Monolithic (SmolVLA)** | End-to-end SmolVLA fine-tuned directly on (image, state) → action demonstrations |
 
-The core hypothesis: hierarchical decomposition improves robustness to distribution shift (cube position, robot yaw randomization) that a monolithic policy struggles to handle.
+The core question: how does a monolithic visuomotor policy degrade as cube position and robot yaw are progressively perturbed beyond the training distribution?
 
 ---
 
@@ -19,8 +18,7 @@ The core hypothesis: hierarchical decomposition improves robustness to distribut
 |---|---|---|
 | **Phase 1 — Environment** | Complete | SO101 MuJoCo Gymnasium env, 4 perturbation levels, dual cameras, LeRobot obs keys |
 | **Phase 2 — Demo Collection** | In progress | Scripted IK policy for pick-and-place; saving `.npz` episodes in LeRobot format |
-| **Phase 3 — Baseline Training** | Not started | Fine-tune SmolVLA on level-0 demos, evaluate on levels 1–3 |
-| **Phase 4 — Hierarchical Policy** | Not started | Gemini planner + SmolVLA low-level controller; compare degradation curves |
+| **Phase 3 — Training & Evaluation** | Not started | Fine-tune SmolVLA on level-0 demos, evaluate on levels 1–3 |
 
 ---
 
@@ -33,6 +31,11 @@ vla_experiment/
 ├── envs/
 │   ├── __init__.py            # Registers SO101PickPlace-v0 with gymnasium
 │   └── so101_pickplace_env.py # Env implementation (obs, reward, perturbation)
+├── sim/
+│   ├── __init__.py
+│   ├── loader.py              # load_model() — patches SO101 meshdir at load time
+│   └── ik.py                  # solve_ik() targeting moving_jaw_so101_v1
+├── config.py                  # All constants: HOME_QPOS, BIN_CENTER, PERTURBATION_LEVELS, …
 ├── collect_demos.py           # Scripted IK demo collector → .npz LeRobot format
 ├── test_env.py                # Smoke test, saves test_level_{0-3}.png
 ├── test_level_{0,1,2,3}.png   # Top-cam renders from each perturbation level
@@ -161,5 +164,3 @@ demos/
 2. **Collect 100 level-0 demos** once policy reliably succeeds
 3. **Fine-tune SmolVLA** on collected demos (RunPod A100)
 4. **Evaluate** across levels 0–3 to quantify distribution shift degradation
-5. **Implement hierarchical baseline**: Gemini planner + fine-tuned SmolVLA controller
-6. **Compare degradation curves** between monolithic and hierarchical policies

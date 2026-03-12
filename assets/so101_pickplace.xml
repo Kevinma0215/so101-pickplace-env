@@ -1,5 +1,4 @@
 <mujoco model="so101_pickplace">
-    <compiler meshdir="/home/kevin/projects/SO-ARM100/Simulation/SO101/assets" angle="radian" autolimits="true"/>
     <include file="/home/kevin/projects/SO-ARM100/Simulation/SO101/so101_new_calib.xml"/>
 
     <visual>

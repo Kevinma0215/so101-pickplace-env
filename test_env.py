@@ -11,7 +11,8 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).parent))
 
 import envs  # triggers gymnasium.register
-from envs.so101_pickplace_env import SO101PickPlaceEnv, PERTURBATION_LEVELS
+from envs.so101_pickplace_env import SO101PickPlaceEnv
+from config import PERTURBATION_LEVELS
 
 
 def test_level(level: int):

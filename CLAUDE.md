@@ -14,9 +14,13 @@
 
 ## What Exists
 ```
-assets/so101_pickplace.xml      # MJCF scene: table, cube, bin, top_cam, front_cam
+assets/so101_pickplace.xml      # MJCF scene: table, cube, bin, top_cam, front_cam (no <compiler> — handled by loader)
 envs/__init__.py                 # gymnasium.register("SO101PickPlace-v0", ...)
-envs/so101_pickplace_env.py     # SO101PickPlaceEnv — full implementation
+envs/so101_pickplace_env.py     # SO101PickPlaceEnv — imports from config + sim.loader
+sim/__init__.py                  # empty
+sim/loader.py                    # load_model(): patches so101_new_calib.xml meshdir via tempfile
+sim/ik.py                        # solve_ik() — targets moving_jaw_so101_v1 (fixed body name)
+config.py                        # ALL constants: HOME_QPOS, BIN_CENTER, GRIPPER_*, PERTURBATION_LEVELS, MODEL_XML, …
 test_env.py                      # smoke test, outputs test_level_*.png
 collect_demos.py                 # scripted IK demo collector (WIP — grasp not working yet)
 demos/                           # output dir for .npz episodes
@@ -24,7 +28,7 @@ demos/                           # output dir for .npz episodes
 
 ## Environment API
 ```python
-import sys; sys.path.insert(0, '/home/kevin/projects/vla_experiment')
+import sys; sys.path.insert(0, str(Path(__file__).parent))  # or hardcode project root
 import envs  # triggers registration
 import gymnasium as gym
 env = gym.make("SO101PickPlace-v0", render_mode="rgb_array")
@@ -93,23 +97,13 @@ img = renderer_top.render().copy()   # uint8 (480, 640, 3)
 - Moving jaw mesh tip extends ~65 mm below body center → at body z=0.125, tip is at z≈0.060
 - **Grasping strategy is unresolved** — the arm-table collision constraint is the current blocker
 
-## IK Boilerplate
+## IK
+Lives in `sim/ik.py`. Import and call:
 ```python
-from scipy.optimize import minimize
-def solve_ik(model, data, target_pos, init_qpos, joint_ids=[0,1,2,3,4]):
-    saved_qpos, saved_qvel = data.qpos.copy(), data.qvel.copy()
-    def obj(q):
-        data.qpos[joint_ids] = q
-        mujoco.mj_forward(model, data)
-        return np.sum((data.body("moving_jaw_so101_v1").xpos - target_pos)**2)
-    bounds = [(model.jnt_range[i,0], model.jnt_range[i,1]) for i in joint_ids]
-    result = minimize(obj, init_qpos[joint_ids], method='L-BFGS-B', bounds=bounds,
-                      options={"maxiter": 500, "ftol": 1e-10})
-    q = result.x
-    data.qpos[:] = saved_qpos; data.qvel[:] = saved_qvel
-    mujoco.mj_forward(model, data)
-    return q
+from sim.ik import solve_ik
+q_arm = solve_ik(model, data, target_pos, current_qpos)  # returns (5,) for joints 0-4
 ```
+Targets `moving_jaw_so101_v1`. Restores `data.qpos`/`data.qvel` after solving (no side effects).
 
 ## DO NOT
 - Re-run `test_env.py` unless asked — it takes time and outputs are already saved
@@ -117,3 +111,5 @@ def solve_ik(model, data, target_pos, init_qpos, joint_ids=[0,1,2,3,4]):
 - Use `python` without activating `vla_lerobot` — system python lacks all deps
 - Target the "gripper" body for IK — it's the wrist housing, not the jaw tip
 - Use ctrl-based interpolation expecting the arm to reach target in <200 steps
+- Define constants inline in scripts — all constants live in `config.py`
+- Load the model with `mujoco.MjModel.from_xml_path` directly — always use `sim.loader.load_model()` (meshdir patching required)

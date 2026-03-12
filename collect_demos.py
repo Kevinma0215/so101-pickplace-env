@@ -6,45 +6,41 @@ import argparse
 import json
 import numpy as np
 import mujoco
-from scipy.optimize import minimize
 from pathlib import Path
 import imageio
 
-sys.path.insert(0, '/home/kevin/projects/vla_experiment')
+sys.path.insert(0, str(Path(__file__).parent))
 import envs  # triggers gym registration
 import gymnasium as gym
 
+from config import GRIPPER_OPEN, GRIPPER_CLOSE, HOME_QPOS, BIN_CENTER
+from sim.ik import solve_ik
+
 
 # ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-
-GRIPPER_OPEN  = -0.10
-GRIPPER_CLOSE =  1.20
-HOME_QPOS = np.array([0, -1.57, 1.57, 1.57, -1.57, 0.0])
-BIN_POS   = np.array([0.28, -0.08, 0.05])
-
 # Phase table: (target_ee_pos_fn, gripper_val, n_steps)
 # target_ee_pos_fn is called with (cx, cy) and returns np.array or None for HOME
+# ---------------------------------------------------------------------------
+
 PHASES = [
     # 0: HOME
-    ("home",  GRIPPER_OPEN,  20),
+    ("home",    GRIPPER_OPEN,  20),
     # 1: HOVER
-    ("hover", GRIPPER_OPEN,  30),
+    ("hover",   GRIPPER_OPEN,  30),
     # 2: DESCEND
     ("descend", GRIPPER_OPEN,  30),
     # 3: GRASP
     ("descend", GRIPPER_CLOSE, 20),
     # 4: LIFT
-    ("hover", GRIPPER_CLOSE, 30),
+    ("hover",   GRIPPER_CLOSE, 30),
     # 5: CARRY
-    ("carry", GRIPPER_CLOSE, 30),
+    ("carry",   GRIPPER_CLOSE, 30),
     # 6: PLACE
-    ("place", GRIPPER_CLOSE, 20),
+    ("place",   GRIPPER_CLOSE, 20),
     # 7: RELEASE
-    ("place", GRIPPER_OPEN,  20),
+    ("place",   GRIPPER_OPEN,  20),
     # 8: RETREAT
-    ("carry", GRIPPER_OPEN,  20),
+    ("carry",   GRIPPER_OPEN,  20),
 ]
 
 
@@ -57,60 +53,11 @@ def get_phase_target(phase_name, cx, cy):
     elif phase_name == "descend":
         return np.array([cx, cy, 0.065])
     elif phase_name == "carry":
-        return np.array([BIN_POS[0], BIN_POS[1], 0.15])
+        return np.array([BIN_CENTER[0], BIN_CENTER[1], 0.15])
     elif phase_name == "place":
-        return np.array([BIN_POS[0], BIN_POS[1], 0.08])
+        return np.array([BIN_CENTER[0], BIN_CENTER[1], 0.08])
     else:
         raise ValueError(f"Unknown phase: {phase_name}")
-
-
-# ---------------------------------------------------------------------------
-# IK solver
-# ---------------------------------------------------------------------------
-
-def solve_ik(model, data, target_pos, init_qpos, joint_ids=None):
-    """Solve IK for joints 0-4 to place gripper body at target_pos.
-
-    Returns solved q (5 values for joints 0-4).
-    Restores data.qpos after solving to avoid side effects.
-    """
-    if joint_ids is None:
-        joint_ids = [0, 1, 2, 3, 4]
-
-    # Save state
-    saved_qpos = data.qpos.copy()
-    saved_qvel = data.qvel.copy()
-
-    def objective(q):
-        data.qpos[joint_ids] = q
-        mujoco.mj_forward(model, data)
-        gripper_pos = data.body("gripper").xpos.copy()
-        return np.sum((gripper_pos - target_pos) ** 2)
-
-    # Bounds from model joint ranges
-    bounds = [
-        (model.jnt_range[i, 0], model.jnt_range[i, 1])
-        for i in joint_ids
-    ]
-
-    x0 = init_qpos[joint_ids]
-
-    result = minimize(
-        objective,
-        x0,
-        method='L-BFGS-B',
-        bounds=bounds,
-        options={"maxiter": 200, "ftol": 1e-8},
-    )
-
-    solved_q = result.x
-
-    # Restore original state
-    data.qpos[:] = saved_qpos
-    data.qvel[:] = saved_qvel
-    mujoco.mj_forward(model, data)
-
-    return solved_q
 
 
 # ---------------------------------------------------------------------------
@@ -184,7 +131,7 @@ def run_episode(model, data, renderer_top, renderer_front, smoke_test=False):
 
     # Check success after phase 7 (release)
     cube_xpos = data.body("cube").xpos.copy()
-    xy_dist   = np.linalg.norm(cube_xpos[:2] - BIN_POS[:2])
+    xy_dist   = np.linalg.norm(cube_xpos[:2] - BIN_CENTER[:2])
     success   = (xy_dist < 0.045) and (cube_xpos[2] < 0.12)
 
     return frames, cube_start, success

@@ -1,89 +1,21 @@
 import os
 os.environ.setdefault("MUJOCO_GL", "osmesa")
 
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
 import numpy as np
 import mujoco
 import mujoco.renderer
 import gymnasium
 from gymnasium import spaces
-from pathlib import Path
 
-ASSETS_DIR = Path(__file__).parent.parent / "assets"
-SO101_DIR  = Path("/home/kevin/projects/SO-ARM100/Simulation/SO101")
-MODEL_XML  = str(ASSETS_DIR / "so101_pickplace.xml")
-
-
-def _load_model() -> mujoco.MjModel:
-    """Load the pickplace model, patching the SO101 meshdir to an absolute path."""
-    xml_path = ASSETS_DIR / "so101_pickplace.xml"
-    xml = xml_path.read_text()
-
-    # Replace the relative include with the contents of so101_new_calib.xml,
-    # but patch its compiler meshdir to an absolute path before merging.
-    # We do this by loading the XML via from_xml_string with assets kwarg.
-    so101_xml_path = SO101_DIR / "so101_new_calib.xml"
-    so101_xml = so101_xml_path.read_text()
-    # Fix the meshdir to absolute path
-    so101_xml = so101_xml.replace(
-        'meshdir="assets"',
-        f'meshdir="{SO101_DIR / "assets"}"',
-    )
-
-    # Write patched so101 xml to a temp file in the assets dir so relative
-    # includes (if any) still resolve correctly.
-    patched_so101 = ASSETS_DIR / "_so101_patched.xml"
-    patched_so101.write_text(so101_xml)
-
-    # Patch the include in our top-level xml to point at the patched file,
-    # and remove the compiler line (it will come from the patched include).
-    xml = xml.replace(
-        '<compiler meshdir="/home/kevin/projects/SO-ARM100/Simulation/SO101/assets" angle="radian" autolimits="true"/>',
-        '',
-    )
-    xml = xml.replace(
-        '<include file="/home/kevin/projects/SO-ARM100/Simulation/SO101/so101_new_calib.xml"/>',
-        f'<include file="{patched_so101}"/>',
-    )
-
-    patched_top = ASSETS_DIR / "_pickplace_patched.xml"
-    patched_top.write_text(xml)
-    try:
-        model = mujoco.MjModel.from_xml_path(str(patched_top))
-    finally:
-        patched_so101.unlink(missing_ok=True)
-        patched_top.unlink(missing_ok=True)
-    return model
-
-# Joint limits matching gym-so100-c constants
-JOINT_LIMITS = [
-    (-1.92, 1.92),    # waist / shoulder_pan
-    (-3.32, 0.174),   # shoulder / shoulder_lift
-    (-0.174, 3.14),   # elbow / elbow_flex
-    (-1.66, 1.66),    # wrist pitch / wrist_flex
-    (-2.79, 2.79),    # wrist roll / wrist_roll
-    (-0.174, 1.75),   # gripper
-]
-
-JOINT_LIMITS_LOW  = np.array([lo for lo, hi in JOINT_LIMITS], dtype=np.float32)
-JOINT_LIMITS_HIGH = np.array([hi for lo, hi in JOINT_LIMITS], dtype=np.float32)
-
-# Home joint positions (radians)
-HOME_QPOS = np.array([0.0, -1.57, 1.57, 1.57, -1.57, 0.0], dtype=np.float64)
-
-# Nominal cube position (xyz)
-CUBE_NOMINAL_POS = np.array([0.18, 0.05, 0.06])
-
-# Bin center (xyz) and success thresholds
-BIN_CENTER = np.array([0.28, -0.08, 0.05])
-BIN_XY_THRESHOLD = 0.04  # m
-BIN_Z_THRESHOLD  = 0.10  # m
-
-PERTURBATION_LEVELS = {
-    0: {"cube_pos_range": 0.0,  "robot_yaw_range": 0.0},
-    1: {"cube_pos_range": 0.05, "robot_yaw_range": 0.0},
-    2: {"cube_pos_range": 0.10, "robot_yaw_range": 0.26},
-    3: {"cube_pos_range": 0.15, "robot_yaw_range": 0.52},
-}
+from config import (
+    HOME_QPOS, CUBE_NOMINAL_POS, BIN_CENTER, BIN_XY_THRESHOLD, BIN_Z_THRESHOLD,
+    JOINT_LIMITS_LOW, JOINT_LIMITS_HIGH,
+)
+from sim.loader import load_model
 
 
 def _unnormalize_action(action: np.ndarray) -> np.ndarray:
@@ -114,7 +46,7 @@ class SO101PickPlaceEnv(gymnasium.Env):
         self.robot_yaw_range = robot_yaw_range
         self.max_episode_steps = max_episode_steps
 
-        self.model = _load_model()
+        self.model = load_model()
         self.data = mujoco.MjData(self.model)
 
         # Offscreen renderers for each camera
